@@ -24,8 +24,11 @@ interface CopyToable[T]
     dst_idx: USize,
     len: USize)
     """
-    Copy `len` elements starting at `src_idx` into
-    `dst` at `dst_idx`.
+    Copy up to `len` elements starting at `src_idx` into `dst` at
+    `dst_idx`, growing `dst` as needed. The number of elements copied is
+    the minimum of `len` and the elements available from `src_idx`. If
+    `src_idx` is out of bounds, `dst_idx` is past `dst`'s current size,
+    or the copy would end past `USize.max_value()`, nothing is copied.
     """
 
 interface val ReadAsNumerics
