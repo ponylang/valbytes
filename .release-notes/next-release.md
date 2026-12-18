@@ -22,3 +22,16 @@ bytes.copy_to(dst, 1, 0, USize.max_value())
 
 `ByteArrays.copy_to` now does what `Array.copy_to` does. It copies the smaller of `len` and the number of bytes available from `src_idx`. It copies nothing when `src_idx` is out of bounds, when `dst_idx` is past the end of the destination, or when the copy would end past `USize.max_value()`.
 
+## Fix ByteArrays.arrays() never returning for some tree shapes
+
+`ByteArrays.arrays()` never returned when the tree held a `ByteArrays` node with another `ByteArrays` on each side. Joining two `ByteArrays` with `+` can build such a node:
+
+```pony
+let ab = ByteArrays("a".array(), "b".array())
+let cd = ByteArrays("c".array(), "d".array())
+// Before: never returns. Now: returns the arrays "a", "b", "c" and "d".
+(ab + cd).arrays()
+```
+
+It also failed when the tree held a `ValBytes` child of a type other than `ByteArrays`, `Array[U8] val` or `EmptyValBytes`. Depending on where that child was in the tree, `arrays()` either never returned or returned arrays that left out the child's bytes. `arrays()` now returns the tree's arrays in byte order for every tree. A child of another `ValBytes` type adds one array that holds its bytes.
+
