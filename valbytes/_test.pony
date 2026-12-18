@@ -12,6 +12,9 @@ actor \nodoc\ Main is TestList
     test(_CopyToEndOverflowTest)
     test.property(_CopyToProperty)
     test(_DebugTest)
+    test(_ArraysTest)
+    test(_ArraysShapesTest)
+    test.property(_ArraysBalancedProperty)
     test.property(_SizeProperty)
     test.property(_HashProperty)
     test.property(_DropProperty)
@@ -669,6 +672,146 @@ class \nodoc\ iso _ArraysProperty is Property[(Array[U8] val, ByteArrays)]
     h.assert_array_eq[U8](
       sample._1, consume acc)
 
+class \nodoc\ iso _ArraysShapesTest is UnitTest
+  fun name(): String => "valbytes/arrays/shapes"
+
+  fun apply(h: TestHelper) =>
+    _check(
+      h,
+      ByteArrays(
+        ByteArrays("a".array(), "b".array()),
+        ByteArrays("c".array(), "d".array())),
+      ["a"; "b"; "c"; "d"],
+      "ByteArrays on both sides")
+    _check(
+      h,
+      ByteArrays(
+        ByteArrays(
+          "a".array(),
+          ByteArrays("b".array(), ByteArrays("c".array(), "d".array()))),
+        "e".array()),
+      ["a"; "b"; "c"; "d"; "e"],
+      "right-nested under a left child")
+    _check(
+      h,
+      ByteArrays(
+        ByteArrays(EmptyValBytes, "a".array()),
+        ByteArrays("b".array(), EmptyValBytes)),
+      ["a"; "b"],
+      "empty leaves")
+    _check(
+      h,
+      ByteArrays(
+        ByteArrays(_TwoByteLeaf, "a".array()),
+        ByteArrays("b".array(), _TwoByteLeaf)),
+      ["xy"; "a"; "b"; "xy"],
+      "other ValBytes leaves")
+    let p = ByteArrays("a".array(), "b".array())
+    let q = ByteArrays("c".array(), "d".array())
+    _check(h, p + q, ["a"; "b"; "c"; "d"], "joined with +")
+    _check(
+      h,
+      ByteArrays("".array(), ByteArrays("a".array(), "".array())),
+      [""; "a"; ""],
+      "zero-size arrays")
+    _check(h, ByteArrays, [], "empty tree")
+    _check(
+      h, ByteArrays("ab".array(), _TwoByteLeaf), ["ab"; "xy"], "leaf at root")
+    _check(
+      h,
+      ByteArrays("a".array(), "b".array()) + _TwoByteLeaf,
+      ["a"; "b"; "xy"],
+      "leaf after +")
+
+  fun _check(
+    h: TestHelper,
+    ba: ByteArrays,
+    expected: Array[String] val,
+    msg: String)
+  =>
+    let actual = Array[String]
+    for a in ba.arrays().values() do
+      actual.push(String.from_array(a))
+    end
+    h.assert_array_eq[String](expected, actual, msg)
+
+primitive \nodoc\ _TwoByteLeaf is ValBytes
+  """
+  A ValBytes leaf that is not a ByteArrays, an Array[U8] val or
+  EmptyValBytes. Its bytes are "xy".
+  """
+  fun _bytes(): Array[U8] val => "xy".array()
+
+  fun size(): USize => 2
+
+  fun apply(i: USize): U8 ? => _bytes()(i)?
+
+  fun values(): Iterator[U8] ref^ => _bytes().values()
+
+  fun val trim(from: USize, to: USize): Array[U8] val =>
+    _bytes().trim(from, to)
+
+  fun copy_to(
+    dst: Array[U8],
+    src_idx: USize,
+    dst_idx: USize,
+    len: USize)
+  =>
+    _bytes().copy_to(dst, src_idx, dst_idx, len)
+
+  fun read_u8[B: U8 = U8](offset: USize): U8 ? => _bytes().read_u8(offset)?
+
+  fun read_u16[B: U8 = U8](offset: USize): U16 ? => _bytes().read_u16(offset)?
+
+  fun read_u32[B: U8 = U8](offset: USize): U32 ? => _bytes().read_u32(offset)?
+
+  fun read_u64[B: U8 = U8](offset: USize): U64 ? => _bytes().read_u64(offset)?
+
+  fun read_u128[B: U8 = U8](offset: USize): U128 ? =>
+    _bytes().read_u128(offset)?
+
+class \nodoc\ iso _ArraysBalancedProperty is Property[Array[U8] val]
+  """
+  For a tree with ByteArrays children on both sides, joining the arrays
+  that arrays() returns gives the tree's bytes in order.
+  """
+  fun name(): String => "valbytes/arrays/balanced/property"
+
+  fun gen(): Generator[Array[U8] val] =>
+    Generators.map2[U8, USize, Array[U8] val](
+      Generators.u8(),
+      Generators.usize(0, 200),
+      {(fill, len) =>
+        recover val
+          let a = Array[U8](len)
+          var i: USize = 0
+          while i < len do
+            a.push(fill + i.u8())
+            i = i + 1
+          end
+          a
+        end
+      })
+
+  fun property(flat: Array[U8] val, h: PropertyHelper) =>
+    let tree = _balanced(flat, 0, flat.size())
+    let joined = Array[U8]
+    for a in tree.arrays().values() do
+      joined.append(a)
+    end
+    h.assert_array_eq[U8](flat, joined, tree.debug())
+
+  fun _balanced(flat: Array[U8] val, from: USize, to: USize): ByteArrays =>
+    """
+    Split flat[from, to) in half until each part has at most 3 bytes.
+    """
+    if (to - from) <= 3 then
+      ByteArrays(flat.trim(from, to))
+    else
+      let mid = from + ((to - from) / 2)
+      ByteArrays(_balanced(flat, from, mid), _balanced(flat, mid, to))
+    end
+
 class \nodoc\ iso _ArraysTest is UnitTest
   fun name(): String => "valbytes/arrays"
 
@@ -677,7 +820,6 @@ class \nodoc\ iso _ArraysTest is UnitTest
       ByteArrays(
         "abc".array(),
         ByteArrays("def".array()))
-    let acc = recover iso Array[U8](6) end
     let arrs = ba.arrays()
     h.assert_eq[USize](2, arrs.size())
     h.assert_array_eq[U8](

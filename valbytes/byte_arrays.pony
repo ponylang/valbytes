@@ -1,6 +1,4 @@
-use "collections/persistent"
 use mut = "collections"
-use "debug"
 
 class val ByteArrays is (ValBytes & mut.Hashable)
   """
@@ -45,73 +43,25 @@ class val ByteArrays is (ValBytes & mut.Hashable)
 
   fun val arrays(): Array[Array[U8] val] iso^ =>
     """
-    Get the accumulated arrays represented by this instance
-    inside an array.
+    Return the arrays that hold this instance's bytes. Joining them in order
+    gives this instance's bytes. Each `Array[U8] val` leaf adds itself, even
+    when it is empty. An `EmptyValBytes` leaf adds nothing. A leaf of any
+    other `ValBytes` type adds one new array that holds its bytes.
     """
     // TODO: get the required size beforehand
     let arr: Array[Array[U8] val] iso = recover iso arr.create(8) end
-    var stack: List[ByteArrays] = Nil[ByteArrays]
-    var current: ByteArrays = this
-    var keep_on = true
-    while keep_on do
-      try
-        // go down left, until we hit a leaf
-        var is_leaf = false
-        repeat
-          match current.left()
-          | let b: ByteArrays =>
-            stack = stack.prepend(current)
-            current = b
-            // Debug("left descend")
-          | let a: Array[U8] val =>
-            arr.push(a)
-            is_leaf = true
-            // Debug("left leaf array")
-          | EmptyValBytes =>
-            is_leaf = true
-            // Debug("left leaf empty")
-          end
-        until is_leaf end
-
-        // follow the right branch of a leaf ByteArrays
-        var is_right_leaf = false
-        match current.right()
-        | let b: ByteArrays =>
-          // Debug("right descend")
-          current = b
-        | let a: Array[U8] val =>
-          // Debug("right leaf array")
-          arr.push(a)
-          is_right_leaf = true
-        | EmptyValBytes =>
-          // Debug("right leaf empty")
-          is_right_leaf = true
+    // Nodes still to visit; the last one is next in byte order. pop()
+    // errors when none are left, which ends the loop.
+    let pending = Array[ValBytes] .> push(this)
+    try
+      while true do
+        match \exhaustive\ pending.pop()?
+        | let ba: ByteArrays =>
+          pending .> push(ba.right()) .> push(ba.left())
+        | let a: Array[U8] val => arr.push(a)
+        | EmptyValBytes => None
+        | let vb: ValBytes => arr.push(vb.trim(0, vb.size()))
         end
-
-        if is_right_leaf then
-          while true do
-            match \exhaustive\ stack
-            | let n: Nil[ByteArrays] =>
-              keep_on = false // break the outer loop
-              break
-            | let c: Cons[ByteArrays] =>
-              // walk up the stack
-              // and look on the right side until we have a bytearrays
-              match c.head().right()
-              | let ba: ByteArrays =>
-                current = ba
-                break
-              | let aa: Array[U8] val =>
-                arr.push(aa)
-              end
-              stack = stack.tail()?
-            end
-          end
-        end
-      else
-        // shouldnt happen
-        // Debug("error")
-        break
       end
     end
     consume arr
