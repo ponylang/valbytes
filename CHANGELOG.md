@@ -2,18 +2,12 @@
 
 All notable changes to this project will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org/) and [Keep a CHANGELOG](http://keepachangelog.com/).
 
-## [unreleased] - unreleased
+## [0.8.1] - 2026-12-18
 
 ### Fixed
 
 - Fix out-of-bounds reads and wrong copy_to results in ByteArrays ([PR #80](https://github.com/ponylang/valbytes/pull/80))
 - Fix ByteArrays.arrays() never returning for some tree shapes ([PR #81](https://github.com/ponylang/valbytes/pull/81))
-
-### Added
-
-
-### Changed
-
 
 ## [0.8.0] - 2026-09-30
 
