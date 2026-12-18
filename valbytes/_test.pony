@@ -30,6 +30,9 @@ actor \nodoc\ Main is TestList
     test.property(_SipHash24Property)
     test.property(_SipHash24StreamingProperty)
     test.property(_HalfSipHash24StreamingProperty)
+    test(_JoinOverflowTest)
+    test(_JoinSizeLimitTest)
+    test.property(_JoinSizeProperty)
 
 class \nodoc\ iso _DebugTest is UnitTest
   fun name(): String => "valbytes/debug"
@@ -923,3 +926,164 @@ class \nodoc\ iso _HalfSipHash24StreamingProperty is Property[Array[U8]]
       HalfSipHash24.apply[Array[U8]](sample)
     h.assert_eq[U32](
       array_hash, streaming_hash)
+
+class \nodoc\ iso _JoinOverflowTest is UnitTest
+  """
+  Joining a tree with itself until the size would pass USize.max_value()
+  keeps the left side, and later joins and reads return the correct bytes.
+  """
+  fun name(): String => "valbytes/join/overflow"
+
+  fun apply(h: TestHelper) ? =>
+    let half = USize.max_value() / 2
+    var x = ByteArrays("a".array(), "b".array())
+    var rounds = USize(0)
+    while (x.size() <= half) and (rounds < USize(0).bitwidth()) do
+      x = x + x
+      rounds = rounds + 1
+    end
+    if not h.assert_true(x.size() > half, "doubling reached half the limit")
+    then
+      return
+    end
+    let x_size = x.size()
+    h.assert_eq[USize](x_size, (x + x).size(), "x + x")
+    h.assert_eq[USize](x_size, ByteArrays(x, x).size(), "ByteArrays(x, x)")
+
+    let y = (x + x) + "c"
+    h.assert_eq[USize](x_size + 1, y.size(), "(x + x) + c")
+    h.assert_eq[U8]('a', y(0)?, "first byte")
+    h.assert_eq[U8]('b', y(x_size - 1)?, "last byte of x")
+    h.assert_eq[U8]('c', y(x_size)?, "joined byte")
+    h.assert_error({()? => y(x_size + 1)? }, "read past the end")
+
+    (let found, let at) = y.find("bc", x_size - 1)
+    h.assert_true(found, "find")
+    h.assert_eq[USize](x_size - 1, at, "find index")
+    h.assert_eq[String]("c", y.drop(x_size).string(), "drop")
+    h.assert_eq[String]("bc", y.string(x_size - 1), "string")
+    h.assert_eq[USize](x_size, y.skip("b", x_size - 1), "skip")
+    let dst = Array[U8]
+    y.copy_to(dst, x_size - 1, 0, 2)
+    h.assert_eq[String](
+      "bc", String.from_array(recover val dst.clone() end), "copy_to")
+
+class \nodoc\ iso _JoinSizeLimitTest is UnitTest
+  """
+  A join whose size is USize.max_value() keeps both sides. A join whose size
+  would be one more keeps only the left side.
+  """
+  fun name(): String => "valbytes/join/size-limit"
+
+  fun apply(h: TestHelper) ? =>
+    let max = USize.max_value()
+    let left = _SizedLeaf(max - 1, 'L')
+    _check(
+      h,
+      "create",
+      ByteArrays(left, _SizedLeaf(1, 'R')),
+      ByteArrays(left, _SizedLeaf(2, 'R')),
+      'L')?
+
+    let left_only = ByteArrays(left)
+    _check(
+      h,
+      "add with empty right",
+      left_only + _SizedLeaf(1, 'R'),
+      left_only + _SizedLeaf(2, 'R'),
+      'L')?
+
+    let both = ByteArrays(_SizedLeaf(max - 2, 'L'), _SizedLeaf(1, 'M'))
+    _check(
+      h,
+      "add with non-empty right",
+      both + _SizedLeaf(1, 'R'),
+      both + _SizedLeaf(2, 'R'),
+      'M')?
+
+  fun _check(
+    h: TestHelper,
+    how: String,
+    fits: ByteArrays,
+    over: ByteArrays,
+    last_left: U8)
+    ?
+  =>
+    let max = USize.max_value()
+    h.assert_eq[USize](max, fits.size(), how + ": size of max")
+    h.assert_eq[U8]('R', fits(max - 1)?, how + ": last byte of max")
+    h.assert_eq[USize](max - 1, over.size(), how + ": size past max")
+    h.assert_eq[U8](last_left, over(max - 2)?, how + ": last byte past max")
+    h.assert_error({()? => over(max - 1)? }, how + ": read past max")
+    h.assert_true(over.right() is EmptyValBytes, how + ": right() past max")
+
+class \nodoc\ iso _JoinSizeProperty is Property[(USize, USize)]
+  """
+  A join's size is the sum of its two sides' sizes when the sum fits in a
+  USize, and its left side's size otherwise.
+  """
+  fun name(): String => "valbytes/join/size/property"
+
+  fun gen(): Generator[(USize, USize)] =>
+    let max = USize.max_value()
+    Generators.frequency[(USize, USize)](
+      [ as WeightedGenerator[(USize, USize)]:
+        (1, Generators.zip2[USize, USize](
+          Generators.usize(), Generators.usize()))
+        (1, Generators.map2[USize, USize, (USize, USize)](
+          Generators.usize(),
+          Generators.usize(0, 3),
+          {(left, offset) => (left, ((max - left) + offset) - 1) }))
+        (1, Generators.zip2[USize, USize](
+          Generators.one_of[USize]([as USize: 0; 1; max - 1; max]),
+          Generators.usize()))
+      ])
+
+  fun ref property(sample: (USize, USize), h: PropertyHelper) =>
+    (let left, let right) = sample
+    (let sum, let overflow) = left.addc(right)
+    let expected = if overflow then left else sum end
+    h.assert_eq[USize](
+      expected,
+      ByteArrays(_SizedLeaf(left, 'L'), _SizedLeaf(right, 'R')).size())
+
+class \nodoc\ val _SizedLeaf is ValBytes
+  """
+  A leaf that reports `size'` bytes, each equal to `byte'`, without storing
+  them. `apply` returns those bytes. Its other methods return no bytes or
+  raise an error.
+  """
+  let _size: USize
+  let _byte: U8
+
+  new val create(size': USize, byte': U8) =>
+    _size = size'
+    _byte = byte'
+
+  fun size(): USize => _size
+
+  fun apply(i: USize): U8 ? =>
+    if i < _size then _byte else error end
+
+  fun values(): Iterator[U8] ref^ => Array[U8].values()
+
+  fun val trim(from: USize, to: USize): Array[U8] val =>
+    recover Array[U8] end
+
+  fun copy_to(
+    dst: Array[U8],
+    src_idx: USize,
+    dst_idx: USize,
+    len: USize)
+  =>
+    None
+
+  fun read_u8[B: U8 = U8](offset: USize): U8 ? => error
+
+  fun read_u16[B: U8 = U8](offset: USize): U16 ? => error
+
+  fun read_u32[B: U8 = U8](offset: USize): U32 ? => error
+
+  fun read_u64[B: U8 = U8](offset: USize): U64 ? => error
+
+  fun read_u128[B: U8 = U8](offset: USize): U128 ? => error

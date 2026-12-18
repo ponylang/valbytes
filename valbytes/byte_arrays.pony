@@ -4,21 +4,40 @@ class val ByteArrays is (ValBytes & mut.Hashable)
   """
   Tree-backed immutable byte sequence with O(1)
   concatenation and efficient slicing.
+
+  A `ByteArrays` holds at most `USize.max_value()` bytes. Concatenation does
+  not copy either side, so concatenating a `ByteArrays` with itself doubles
+  its size and uses little extra memory. A concatenation whose size would
+  pass `USize.max_value()` keeps only its left side.
   """
 
   let _left: ValBytes
   let _right: ValBytes
   let _left_size: USize
+  let _size: USize
 
   new val create(
     left': ValBytes = EmptyValBytes,
     right': ValBytes = EmptyValBytes
   ) =>
-    _left = left'
-    _right = right'
-    _left_size = _left.size()
+    """
+    Concatenate `left'` and `right'`, in that order, without copying them.
 
-  fun size(): USize => _left_size + _right.size()
+    If the combined size would pass `USize.max_value()`, the new instance
+    holds only the bytes of `left'`, and its `right()` is `EmptyValBytes`.
+    """
+    _left = left'
+    _left_size = _left.size()
+    let right_size = right'.size()
+    if right_size > (USize.max_value() - _left_size) then
+      _right = EmptyValBytes
+      _size = _left_size
+    else
+      _right = right'
+      _size = _left_size + right_size
+    end
+
+  fun size(): USize => _size
 
   fun apply(i: USize): U8 ? =>
     if i < _left_size then
@@ -200,6 +219,9 @@ class val ByteArrays is (ValBytes & mut.Hashable)
     ```pony
     ByteArrays("a") + "b" + [as U8: 'c']
     ```
+
+    If the combined size would pass `USize.max_value()`, the result holds
+    the same bytes as this instance.
     """
     let that: ValBytes =
       match \exhaustive\ other
