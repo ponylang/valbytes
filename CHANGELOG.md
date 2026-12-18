@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Fixed
 
+- Fix out-of-bounds reads and wrong copy_to results in ByteArrays ([PR #80](https://github.com/ponylang/valbytes/pull/80))
 
 ### Added
 
