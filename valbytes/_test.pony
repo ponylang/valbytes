@@ -7,6 +7,10 @@ actor \nodoc\ Main is TestList
 
   fun tag tests(test: PonyTest) =>
     test(_NumericReadableTest)
+    test(_ReadNumericOffsetOverflowTest)
+    test(_CopyToTest)
+    test(_CopyToEndOverflowTest)
+    test.property(_CopyToProperty)
     test(_DebugTest)
     test.property(_SizeProperty)
     test.property(_HashProperty)
@@ -78,6 +82,217 @@ class \nodoc\ iso _NumericReadableTest is UnitTest
     h.assert_eq[U32](
       arr.read_u32(0)?, ba.read_u32(0)?)
     h.assert_error({()? => ba.read_u32(1)? })
+
+class \nodoc\ iso _ReadNumericOffsetOverflowTest is UnitTest
+  """
+  An offset whose end overflows USize must error in ByteArrays itself,
+  even when the child that receives the read returns a value for any
+  offset.
+  """
+  fun name(): String => "valbytes/read-numeric/offset-overflow"
+
+  fun apply(h: TestHelper) =>
+    let ba = ByteArrays(_AnyOffsetLeaf, "ab".array())
+    var k: USize = 0
+    while k < 16 do
+      let offset = USize.max_value() - k
+      if k < 2 then
+        h.assert_error({()? => ba.read_u16(offset)? }, "u16 " + k.string())
+      end
+      if k < 4 then
+        h.assert_error({()? => ba.read_u32(offset)? }, "u32 " + k.string())
+      end
+      if k < 8 then
+        h.assert_error({()? => ba.read_u64(offset)? }, "u64 " + k.string())
+      end
+      h.assert_error({()? => ba.read_u128(offset)? }, "u128 " + k.string())
+      k = k + 1
+    end
+
+    // In a tree of USize.max_value() bytes, a read that ends exactly at
+    // USize.max_value() is in bounds.
+    let huge = ByteArrays("ab".array(), _HugeLeaf)
+    let max = USize.max_value()
+    h.assert_no_error({()? => huge.read_u16(max - 2)? }, "u16 end at max")
+    h.assert_no_error({()? => huge.read_u32(max - 4)? }, "u32 end at max")
+    h.assert_no_error({()? => huge.read_u64(max - 8)? }, "u64 end at max")
+    h.assert_no_error({()? => huge.read_u128(max - 16)? }, "u128 end at max")
+
+primitive \nodoc\ _AnyOffsetLeaf is ValBytes
+  """
+  A 16-byte leaf whose numeric reads return 1 for any offset, so a read
+  that reaches it with a wrong offset succeeds instead of erroring. A
+  wrapped read end is at most 15, so as a left child it gets every
+  wrapped read.
+  """
+  fun size(): USize => 16
+
+  fun apply(i: USize): U8 => 1
+
+  fun values(): Iterator[U8] ref^ => Array[U8].init(1, 16).values()
+
+  fun val trim(from: USize, to: USize): Array[U8] val =>
+    let bytes: Array[U8] val = recover val Array[U8].init(1, 16) end
+    bytes.trim(from, to)
+
+  fun copy_to(
+    dst: Array[U8],
+    src_idx: USize,
+    dst_idx: USize,
+    len: USize)
+  =>
+    Array[U8].init(1, 16).copy_to(dst, src_idx, dst_idx, len)
+
+  fun read_u8[B: U8 = U8](offset: USize): U8 => 1
+
+  fun read_u16[B: U8 = U8](offset: USize): U16 => 1
+
+  fun read_u32[B: U8 = U8](offset: USize): U32 => 1
+
+  fun read_u64[B: U8 = U8](offset: USize): U64 => 1
+
+  fun read_u128[B: U8 = U8](offset: USize): U128 => 1
+
+class \nodoc\ iso _CopyToTest is UnitTest
+  fun name(): String => "valbytes/copy-to"
+
+  fun apply(h: TestHelper) =>
+    let max = USize.max_value()
+    let ba = ByteArrays("te".array(), "st".array())
+    h.assert_eq[String]("est", _copy(ba, "", 1, 0, max), "len max from left")
+    h.assert_eq[String]("test", _copy(ba, "", 0, 0, max), "len max from 0")
+    h.assert_eq[String]("t", _copy(ba, "", 3, 0, max), "len max from right")
+    h.assert_eq[String]("es", _copy(ba, "", 1, 0, 2), "straddle")
+    h.assert_eq[String]("XY", _copy(ba, "XY", 1, 0, 0), "len 0")
+    h.assert_eq[String]("XYst", _copy(ba, "XY", 2, 2, 5), "append")
+    h.assert_eq[String](
+      "XY", _copy(ba, "XY", 0, max - 1, 4), "dst past end, near max")
+    h.assert_eq[String]("XY", _copy(ba, "XY", 0, 3, 4), "dst past end")
+    h.assert_eq[String]("XY", _copy(ba, "XY", 4, 0, 4), "src past end")
+    h.assert_eq[String]("XY", _copy(ba, "XY", max, 0, 4), "src max")
+    let nested =
+      ByteArrays(
+        ByteArrays("a".array(), "b".array()),
+        ByteArrays(EmptyValBytes, "cd".array()))
+    h.assert_eq[String]("bcd", _copy(nested, "", 1, 0, max), "nested")
+    h.assert_eq[String]("XYb", _copy(nested, "XY", 1, 2, 1), "dst at end")
+    h.assert_eq[String]("ab", _copy(nested, "", 0, 0, 2), "left only")
+    h.assert_eq[String]("cd", _copy(nested, "", 2, 0, max), "right only")
+    h.assert_eq[String]("bc", _copy(nested, "", 1, 0, 2), "straddle, cut")
+    let empty_leaves =
+      ByteArrays(
+        EmptyValBytes,
+        ByteArrays(
+          "ab".array(),
+          ByteArrays(Array[U8], ByteArrays("cd".array(), EmptyValBytes))))
+    h.assert_eq[String](
+      "bcd", _copy(empty_leaves, "", 1, 0, max), "empty leaves")
+    h.assert_eq[String](
+      "c", _copy(empty_leaves, "", 2, 0, 1), "empty leaves, right")
+
+  fun _copy(
+    ba: ByteArrays,
+    dst: String,
+    src_idx: USize,
+    dst_idx: USize,
+    len: USize)
+    : String
+  =>
+    let d = Array[U8] .> append(dst.array())
+    ba.copy_to(d, src_idx, dst_idx, len)
+    String.from_array(recover val d.clone() end)
+
+class \nodoc\ iso _CopyToProperty is
+  Property[((Array[U8] val, ByteArrays), (USize, USize, USize, USize))]
+  """
+  ByteArrays.copy_to leaves the destination in the same state as
+  Array.copy_to on the same bytes, including for indexes and lengths
+  near USize.max_value().
+  """
+  fun name(): String => "valbytes/copy-to/property"
+
+  fun gen()
+    : Generator[((Array[U8] val, ByteArrays), (USize, USize, USize, USize))]
+  =>
+    Generators.zip2[(Array[U8] val, ByteArrays), (USize, USize, USize, USize)](
+      _ByteArrayAndSourceGen(where max_size = 100),
+      Generators.zip4[USize, USize, USize, USize](
+        _index(110), _index(12), _index(120), Generators.usize(0, 10)))
+
+  fun _index(small_max: USize): Generator[USize] =>
+    let max = USize.max_value()
+    Generators.frequency[USize](
+      [ as WeightedGenerator[USize]:
+        (3, Generators.usize(0, small_max))
+        (1, Generators.usize(max - 16, max))
+      ])
+
+  fun property(
+    sample: ((Array[U8] val, ByteArrays), (USize, USize, USize, USize)),
+    h: PropertyHelper)
+  =>
+    (let flat, let ba) = sample._1
+    (let src_idx, let dst_idx, let len, let prefix) = sample._2
+    let expected = Array[U8].init('_', prefix)
+    let actual = Array[U8].init('_', prefix)
+    flat.copy_to(expected, src_idx, dst_idx, len)
+    ba.copy_to(actual, src_idx, dst_idx, len)
+    h.assert_array_eq[U8](
+      expected,
+      actual,
+      "src_idx=" + src_idx.string() + " dst_idx=" + dst_idx.string() +
+        " len=" + len.string() + " prefix=" + prefix.string() +
+        " tree=" + ba.debug())
+
+class \nodoc\ iso _CopyToEndOverflowTest is UnitTest
+  """
+  A copy whose end would pass USize.max_value() copies nothing.
+  """
+  fun name(): String => "valbytes/copy-to/end-overflow"
+
+  fun apply(h: TestHelper) =>
+    let max = USize.max_value()
+    let ba = ByteArrays("ab".array(), _HugeLeaf)
+    let past = Array[U8] .> append("XY".array())
+    ba.copy_to(past, 0, 2, max)
+    h.assert_eq[String](
+      "XY", String.from_array(recover val past.clone() end))
+    let at = Array[U8]
+    ba.copy_to(at, 0, 0, max)
+    h.assert_eq[String](
+      "abZ", String.from_array(recover val at.clone() end))
+
+primitive \nodoc\ _HugeLeaf is ValBytes
+  """
+  A leaf that reports USize.max_value() - 2 bytes. Its copy_to appends
+  one 'Z' to show that a copy reached it.
+  """
+  fun size(): USize => USize.max_value() - 2
+
+  fun apply(i: USize): U8 => 'Z'
+
+  fun values(): Iterator[U8] ref^ => Array[U8].values()
+
+  fun val trim(from: USize, to: USize): Array[U8] val =>
+    recover Array[U8] end
+
+  fun copy_to(
+    dst: Array[U8],
+    src_idx: USize,
+    dst_idx: USize,
+    len: USize)
+  =>
+    dst.push('Z')
+
+  fun read_u8[B: U8 = U8](offset: USize): U8 => 'Z'
+
+  fun read_u16[B: U8 = U8](offset: USize): U16 => 'Z'
+
+  fun read_u32[B: U8 = U8](offset: USize): U32 => 'Z'
+
+  fun read_u64[B: U8 = U8](offset: USize): U64 => 'Z'
+
+  fun read_u128[B: U8 = U8](offset: USize): U128 => 'Z'
 
 primitive \nodoc\ _ByteArrayAndSourceGen
   """

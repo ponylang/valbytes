@@ -203,22 +203,32 @@ class val ByteArrays is (ValBytes & mut.Hashable)
     dst: Array[this->U8!],
     src_idx: USize,
     dst_idx: USize,
-    len: USize) =>
-    let last = (src_idx + len).min(size())
-    if last < _left_size then
-      _left.copy_to(dst, src_idx, dst_idx, len)
-    elseif src_idx >= _left_size then
-      _right.copy_to(dst, src_idx - _left_size, dst_idx, len)
+    len: USize)
+  =>
+    """
+    Copy up to `len` bytes from `this(src_idx)` to `dst(dst_idx)`,
+    growing `dst` as needed. The number of bytes copied is the minimum
+    of `len` and the bytes available from `src_idx`. If `src_idx` is out
+    of bounds, `dst_idx` is past `dst`'s current size, or the copy would
+    end past `USize.max_value()`, `copy_to` copies nothing.
+    """
+    let this_size = size()
+    if (src_idx >= this_size) or (dst_idx > dst.size()) then
+      return
+    end
+    let count = len.min(this_size - src_idx)
+    if dst_idx > (USize.max_value() - count) then
+      return
+    end
+
+    if src_idx >= _left_size then
+      _right.copy_to(dst, src_idx - _left_size, dst_idx, count)
     else
-      // dang, interval stretches from _left to _right
-      let offset = last.min(src_idx)
-      let left_bytes_to_copy = _left_size - offset
-      _left.copy_to(dst, offset, dst_idx, left_bytes_to_copy)
-      _right.copy_to(
-        dst,
-        0,
-        dst_idx + left_bytes_to_copy,
-        len - left_bytes_to_copy)
+      let left_count = count.min(_left_size - src_idx)
+      _left.copy_to(dst, src_idx, dst_idx, left_count)
+      if count > left_count then
+        _right.copy_to(dst, 0, dst_idx + left_count, count - left_count)
+      end
     end
 
   fun string(from: USize = 0, to: USize = -1): String val =>
@@ -400,29 +410,23 @@ class val ByteArrays is (ValBytes & mut.Hashable)
   fun read_u8[T: U8 = U8](offset: USize): U8 ? => this(offset)?
 
   fun read_u16[T: U8 = U8](offset: USize): U16 ? =>
-    let end_offset = offset + U16(0).bytewidth()
+    let end_offset = offset +? U16(0).bytewidth()
     if end_offset <= _left_size then
-      // we can conveniently use left's implementation of read_u8
       _left.read_u16(offset)?
     elseif offset > _left_size then
-      // we can conveniently use right's implementation of read_u8
       _right.read_u16(offset - _left_size)?
     else
-      // we need to fiddle with those fucking bytes
       this(offset)?.u16() or
       (this(offset + 1)?.u16() << 8)
     end
 
   fun read_u32[T: U8 = U8](offset: USize): U32 ? =>
-    let end_offset = offset + U32(0).bytewidth()
+    let end_offset = offset +? U32(0).bytewidth()
     if end_offset <= _left_size then
-      // we can conveniently use left's implementation of read_u8
       _left.read_u32(offset)?
     elseif offset > _left_size then
-      // we can conveniently use right's implementation of read_u8
       _right.read_u32(offset - _left_size)?
     else
-      // we need to fiddle with those fucking bytes
       this(offset)?.u32() or
       (this(offset + 1)?.u32() << 8) or
       (this(offset + 2)?.u32() << 16) or
@@ -430,15 +434,12 @@ class val ByteArrays is (ValBytes & mut.Hashable)
     end
 
   fun read_u64[T: U8 = U8](offset: USize): U64 ? =>
-    let end_offset = offset + U64(0).bytewidth()
+    let end_offset = offset +? U64(0).bytewidth()
     if end_offset <= _left_size then
-      // we can conveniently use left's implementation of read_u8
       _left.read_u64(offset)?
     elseif offset > _left_size then
-      // we can conveniently use right's implementation of read_u8
       _right.read_u64(offset - _left_size)?
     else
-      // we need to fiddle with those fucking bytes
       this(offset)?.u64() or
       (this(offset + 1)?.u64() << 8) or
       (this(offset + 2)?.u64() << 16) or
@@ -450,15 +451,12 @@ class val ByteArrays is (ValBytes & mut.Hashable)
     end
 
   fun read_u128[T: U8 = U8](offset: USize): U128 ? =>
-    let end_offset = offset + U128(0).bytewidth()
+    let end_offset = offset +? U128(0).bytewidth()
     if end_offset <= _left_size then
-      // we can conveniently use left's implementation of read_u8
       _left.read_u128(offset)?
     elseif offset > _left_size then
-      // we can conveniently use right's implementation of read_u8
       _right.read_u128(offset - _left_size)?
     else
-      // we need to fiddle with those fucking bytes
       this(offset)?.u128() or
       (this(offset + 1)?.u128() << 8) or
       (this(offset + 2)?.u128() << 16) or
