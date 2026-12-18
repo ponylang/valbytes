@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Fixed
 
+- Fix ByteArrays joins whose size would pass USize.max_value() ([PR #82](https://github.com/ponylang/valbytes/pull/82))
 
 ### Added
 
